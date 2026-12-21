@@ -50,7 +50,7 @@ func (h *Handler) Login(c *gin.Context) {
 		return
 	}
 
-	user, err := h.service.Login(req.Identifier, req.Password, req.DeviceID, req.MachineFingerprint)
+	user, err := h.service.Login(req.Identifier, req.Password, req.DeviceID, req.MachineFingerprint, req.Platform)
 	if err != nil {
 		if errors.Is(err, ErrDeviceMismatch) || errors.Is(err, ErrDeviceLockedToOther) {
 			shared.SendForbidden(c, "DEVICE_LOCKED", err.Error())
@@ -68,7 +68,7 @@ func (h *Handler) Login(c *gin.Context) {
 		return
 	}
 
-	token, err := h.service.IssueToken(user)
+	token, err := h.service.IssueToken(user, req.Platform)
 	if err != nil {
 		shared.SendInternalError(c, "unable to issue token")
 		return

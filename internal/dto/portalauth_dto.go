@@ -21,6 +21,7 @@ type LoginRequest struct {
 	Password           string `json:"password" binding:"required"`
 	DeviceID           string `json:"device_id"`
 	MachineFingerprint string `json:"machine_fingerprint"`
+	Platform           string `json:"platform"`
 }
 
 type LoginResponse struct {

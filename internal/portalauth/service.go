@@ -104,7 +104,7 @@ func (s *Service) ensureAdminUser() (*models.PortalUser, error) {
 // Login matches identifier against either username or email — the app's
 // single login field tries a local ledger username first, then falls back
 // to this with whatever was typed.
-func (s *Service) Login(identifier, password, deviceID, machineFingerprint string) (*models.PortalUser, error) {
+func (s *Service) Login(identifier, password, deviceID, machineFingerprint, platform string) (*models.PortalUser, error) {
 	trimmedIdentifier := strings.ToLower(strings.TrimSpace(identifier))
 	adminEmail := strings.ToLower(strings.TrimSpace(s.cfg.InstallerAdminEmail))
 	if adminEmail == "" {
@@ -149,37 +149,33 @@ func (s *Service) Login(identifier, password, deviceID, machineFingerprint strin
 		return nil, ErrInvalidPassword
 	}
 
-	// 1-to-1 Account-Device Locking enforcement:
-	// Once an account logs in on one device, it is locked to that device.
-	// Login on any other device is rejected.
+	// 1-desktop + 1-mobile Account-Device Locking enforcement:
+	// An account can bind at most 1 desktop device (BoundDeviceID) and
+	// 1 mobile device (BoundMobileDeviceID). Login on a different device
+	// for the same platform is rejected.
 	// System Administrator accounts are exempt from device locking and can log in from any device.
 	isAdmin := user.Role == "admin" || strings.EqualFold(user.Username, "admin")
+	isMobile := strings.EqualFold(strings.TrimSpace(platform), "mobile")
 	cleanDeviceID := strings.TrimSpace(deviceID)
 	if !isAdmin && cleanDeviceID != "" {
-		boundID := strings.TrimSpace(user.BoundDeviceID)
-		if boundID != "" && boundID != cleanDeviceID {
-			return nil, ErrDeviceMismatch
-		}
-
-		// Device locking is relaxed to allow shared office workstations / multi-user devices
-		// (Prevents "device is currently locked to another account" when multiple users share an authorized machine)
-		/*
-		var otherUser models.PortalUser
-		if err := database.DB.Where("bound_device_id = ? AND id != ?", cleanDeviceID, user.ID).First(&otherUser).Error; err == nil {
-			otherIsAdmin := otherUser.Role == "admin" || strings.EqualFold(otherUser.Username, "admin")
-			if !otherIsAdmin {
-				displayName := otherUser.FullName
-				if displayName == "" {
-					displayName = otherUser.Username
-				}
-				return nil, fmt.Errorf("%w: this device is currently locked to another account (%s, @%s). Please contact an administrator to release the device lock in the Admin Portal", ErrDeviceLockedToOther, displayName, otherUser.Username)
+		if isMobile {
+			boundMobileID := strings.TrimSpace(user.BoundMobileDeviceID)
+			if boundMobileID != "" && boundMobileID != cleanDeviceID {
+				return nil, ErrDeviceMismatch
 			}
-		}
-		*/
-
-		if boundID == "" {
-			user.BoundDeviceID = cleanDeviceID
-			_ = database.DB.Model(&models.PortalUser{}).Where("id = ?", user.ID).Update("bound_device_id", cleanDeviceID).Error
+			if boundMobileID == "" {
+				user.BoundMobileDeviceID = cleanDeviceID
+				_ = database.DB.Model(&models.PortalUser{}).Where("id = ?", user.ID).Update("bound_mobile_device_id", cleanDeviceID).Error
+			}
+		} else {
+			boundID := strings.TrimSpace(user.BoundDeviceID)
+			if boundID != "" && boundID != cleanDeviceID {
+				return nil, ErrDeviceMismatch
+			}
+			if boundID == "" {
+				user.BoundDeviceID = cleanDeviceID
+				_ = database.DB.Model(&models.PortalUser{}).Where("id = ?", user.ID).Update("bound_device_id", cleanDeviceID).Error
+			}
 		}
 
 		// Ensure device record exists and is associated with this user
@@ -304,12 +300,17 @@ func (s *Service) GrantedLinkKeys(userID uint) ([]string, error) {
 	return keys, nil
 }
 
-func (s *Service) IssueToken(user *models.PortalUser) (string, error) {
+func (s *Service) IssueToken(user *models.PortalUser, platform string) (string, error) {
+	normalizedPlatform := "desktop"
+	if strings.EqualFold(strings.TrimSpace(platform), "mobile") {
+		normalizedPlatform = "mobile"
+	}
 	claims := jwt.MapClaims{
-		"user_id": user.ID,
-		"email":   user.Email,
-		"exp":     time.Now().Add(tokenTTL).Unix(),
-		"iat":     time.Now().Unix(),
+		"user_id":  user.ID,
+		"email":    user.Email,
+		"platform": normalizedPlatform,
+		"exp":      time.Now().Add(tokenTTL).Unix(),
+		"iat":      time.Now().Unix(),
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	tokenStr, err := token.SignedString([]byte(s.cfg.JWTSecret))
@@ -317,13 +318,21 @@ func (s *Service) IssueToken(user *models.PortalUser) (string, error) {
 		return "", err
 	}
 
-	// Single active session: record token as active session token so previous sessions are invalidated
+	// Single active session per platform (1 desktop + 1 mobile): record token in the matching column
 	now := time.Now()
-	_ = database.DB.Model(&models.PortalUser{}).Where("id = ?", user.ID).Updates(map[string]interface{}{
-		"active_session_token": tokenStr,
-		"last_login_at":        now,
-	}).Error
-	user.ActiveSessionToken = tokenStr
+	if normalizedPlatform == "mobile" {
+		_ = database.DB.Model(&models.PortalUser{}).Where("id = ?", user.ID).Updates(map[string]interface{}{
+			"active_mobile_session_token": tokenStr,
+			"last_login_at":               now,
+		}).Error
+		user.ActiveMobileSessionToken = tokenStr
+	} else {
+		_ = database.DB.Model(&models.PortalUser{}).Where("id = ?", user.ID).Updates(map[string]interface{}{
+			"active_session_token": tokenStr,
+			"last_login_at":        now,
+		}).Error
+		user.ActiveSessionToken = tokenStr
+	}
 	user.LastLoginAt = &now
 
 	return tokenStr, nil

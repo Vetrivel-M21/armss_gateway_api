@@ -101,9 +101,10 @@ func (s *Service) ListUsers() ([]dto.AdminUserResponse, error) {
 			FullName:        u.FullName,
 			Department:      u.Department,
 			Branch:          u.Branch,
-			Role:            role,
-			BoundDeviceID:   u.BoundDeviceID,
-			LastLoginAt:     u.LastLoginAt,
+			Role:                role,
+			BoundDeviceID:       u.BoundDeviceID,
+			BoundMobileDeviceID: u.BoundMobileDeviceID,
+			LastLoginAt:         u.LastLoginAt,
 			IsActive:        u.IsActive,
 			GrantedLinkKeys: keysByUser[u.ID],
 		}
@@ -121,28 +122,37 @@ func (s *Service) ReleaseDeviceLock(userID uint) error {
 	}
 
 	boundDeviceID := strings.TrimSpace(user.BoundDeviceID)
+	boundMobileDeviceID := strings.TrimSpace(user.BoundMobileDeviceID)
 
 	err := database.DB.Model(&models.PortalUser{}).Where("id = ?", userID).Updates(map[string]interface{}{
-		"bound_device_id":      "",
-		"active_session_token": "",
-		"updated_at":           now,
+		"bound_device_id":             "",
+		"bound_mobile_device_id":      "",
+		"active_session_token":        "",
+		"active_mobile_session_token": "",
+		"updated_at":                  now,
 	}).Error
 	if err == nil {
-		// Also disassociate the device record if bound to this user
-		if boundDeviceID != "" {
-			_ = database.DB.Model(&models.Device{}).Where("id = ? AND user_id = ?", boundDeviceID, userID).
-				Updates(map[string]interface{}{
-					"user_id":    0,
-					"updated_at": now,
-				}).Error
+		// Also disassociate both device records if bound to this user
+		for _, devID := range []string{boundDeviceID, boundMobileDeviceID} {
+			if devID != "" {
+				_ = database.DB.Model(&models.Device{}).Where("id = ? AND user_id = ?", devID, userID).
+					Updates(map[string]interface{}{
+						"user_id":    0,
+						"updated_at": now,
+					}).Error
+			}
 		}
 
+		releasedID := boundDeviceID
+		if releasedID == "" {
+			releasedID = boundMobileDeviceID
+		}
 		_ = database.DB.Create(&models.AuditLog{
 			EventType: "DEVICE_LOCK_RELEASED",
 			Actor:     "admin",
 			UserID:    &userID,
-			DeviceID:  &boundDeviceID,
-			Metadata:  fmt.Sprintf("Device lock released for user ID %d (%s) on device %s", userID, user.Username, boundDeviceID),
+			DeviceID:  &releasedID,
+			Metadata:  fmt.Sprintf("Device locks released for user ID %d (%s) on desktop=%s mobile=%s", userID, user.Username, boundDeviceID, boundMobileDeviceID),
 			CreatedAt: now,
 		}).Error
 	}

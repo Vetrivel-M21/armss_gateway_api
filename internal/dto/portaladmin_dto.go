@@ -9,8 +9,9 @@ type AdminUserResponse struct {
 	FullName        string     `json:"full_name"`
 	Department      string     `json:"department"`
 	Branch          string     `json:"branch"`
-	Role            string     `json:"role"`
-	BoundDeviceID   string     `json:"bound_device_id"`
+	Role                string     `json:"role"`
+	BoundDeviceID       string     `json:"bound_device_id"`
+	BoundMobileDeviceID string     `json:"bound_mobile_device_id"`
 	LastLoginAt     *time.Time `json:"last_login_at,omitempty"`
 	IsActive        bool       `json:"is_active"`
 	GrantedLinkKeys []string   `json:"granted_link_keys"`

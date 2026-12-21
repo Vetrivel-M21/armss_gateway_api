@@ -12,8 +12,9 @@ import (
 )
 
 type PortalClaims struct {
-	UserID uint   `json:"user_id"`
-	Email  string `json:"email"`
+	UserID   uint   `json:"user_id"`
+	Email    string `json:"email"`
+	Platform string `json:"platform"`
 	jwt.RegisteredClaims
 }
 
@@ -42,11 +43,15 @@ func RequirePortalToken(jwtSecret string) gin.HandlerFunc {
 			return
 		}
 
-		// Enforce single active session: reject if another device or session has logged in since
+		// Enforce single active session per platform (1 desktop + 1 mobile)
+		sessionCol := "active_session_token"
+		if claims.Platform == "mobile" {
+			sessionCol = "active_mobile_session_token"
+		}
 		var activeToken string
-		if err := database.DB.Model(&models.PortalUser{}).Select("active_session_token").Where("id = ?", claims.UserID).Scan(&activeToken).Error; err == nil {
+		if err := database.DB.Model(&models.PortalUser{}).Select(sessionCol).Where("id = ?", claims.UserID).Scan(&activeToken).Error; err == nil {
 			if activeToken != "" && activeToken != tokenString {
-				shared.SendUnauthorized(c, "Session expired or active on another device. Only one active session is allowed.")
+				shared.SendUnauthorized(c, "Session expired or active on another device. Only one active session per platform is allowed.")
 				c.Abort()
 				return
 			}
